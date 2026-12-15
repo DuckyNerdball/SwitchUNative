@@ -667,6 +667,12 @@ JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_decoupleSet(JNIEnv *env,
 #pragma weak nxhost_speed_set
 void nxhost_speed_set(int pct);
 JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_speedSet(JNIEnv *env, jclass cls, jint pct) { (void)env; (void)cls; if (!nxhost_speed_set) return JNI_FALSE; nxhost_speed_set(pct); return JNI_TRUE; }
+#pragma weak nxhost_speed_now
+int nxhost_speed_now(void);
+JNIEXPORT jint JNICALL Java_dev_nxnative_android_Native_speedNow(JNIEnv *env, jclass cls) { (void)env; (void)cls; return nxhost_speed_now ? nxhost_speed_now() : 100; }
+#pragma weak nxhost_ff_res_set
+int nxhost_ff_res_set(int on);
+JNIEXPORT jboolean JNICALL Java_dev_nxnative_android_Native_ffResSet(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; return nxhost_ff_res_set && nxhost_ff_res_set(on) ? JNI_TRUE : JNI_FALSE; }
 // Hold 60 fps, live from the in-game panel (Native.hold60Set)
 // SWITCHU: Smooth frame pacing, live from the in-game panel (Native.fpsSmoothSet)
 JNIEXPORT void JNICALL Java_dev_nxnative_android_Native_fpsSmoothSet(JNIEnv *env, jclass cls, jboolean on) { (void)env; (void)cls; if (nxhost_fps_smooth_set) nxhost_fps_smooth_set(on ? 1 : 0); }

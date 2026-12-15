@@ -5,6 +5,31 @@ Since v0.1.0, SwitchUNative has its own version numbers, and each release names 
 with SwitchUNative's own changes, below. Earlier releases were named after the Peanuts Native version alone (0.1.10, builds 1 to 13).
 Everything Peanuts Native changed is in its own release notes.
 
+## v1.0.1
+
+The first full release since v0.1.1: everything in the 1.0.0 pre-releases below, and a round of fixes for Tears of the Kingdom.
+
+### The Legend of Zelda: Tears of the Kingdom
+- **Rain and smoke are back**: falling raindrops, the smoke of defeated enemies and some other effects were invisible.
+- **Shrine floors** no longer flicker with dark triangles (*Shrine floor fix*, on by default).
+- **Ambient occlusion** is drawn in more detail (*Sharper ambient occlusion*, on by default).
+
+### Every game
+- Long sessions keep their frame rate: a log helper's table filled up after a while and slowed down every draw.
+
+### Sniper Elite 4
+- Magenta textures in the campaign and the menus, and a broken picture after going back to the main menu, are fixed. Found and fixed by
+  [ridhanwara](https://github.com/ridhanwara) (#18), tested on a Galaxy S23.
+
+### Fast forward
+- **Up to 16x.** A game whose frames cannot keep up runs as fast as they allow, and the badge shows that speed.
+- The game's whole sound could stay gone after fast forward. It now keeps its output open and goes on.
+- Known issue: after switching fast forward on and off many times, single sounds (footsteps, music, weapons) can stay missing until the game is started again.
+- It no longer switches between docked and handheld, which many games answer with a pause. It lowers the drawing resolution instead (*Lower resolution while fast*, on by default).
+
+### Overlay
+- The MangoHud-style overlay shows 1% lows and the other rows the built-in overlay has.
+
 ## v1.0.0 pre-release 4
 
 A fix release: Tears of the Kingdom runs at full speed again.

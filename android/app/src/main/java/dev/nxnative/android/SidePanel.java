@@ -509,12 +509,22 @@ final class SidePanel extends FrameLayout {
             }
             ffSpeed.setOnCheckedChangeListener((g, id) -> { FastForward.speed(act, FastForward.SPEEDS[id - 4000]); FastForward.speedChanged(act); });
             box.addView(ffSpeed);
-            android.widget.CheckBox ffLight = new android.widget.CheckBox(act);
-            ffLight.setText("Lighter while fast: Handheld mode and 30 fps");
-            ffLight.setChecked(FastForward.light(act));
-            ffLight.setOnCheckedChangeListener((b, on) -> FastForward.light(act, on));
-            box.addView(ffLight);
-            note("The game runs faster than real time, its sound muted; the screen shows about 30 of its frames a second. Lighter while fast takes effect the next time it turns on.");
+            android.widget.CheckBox ffRes = new android.widget.CheckBox(act);
+            ffRes.setText("Lower resolution while fast");
+            ffRes.setChecked(FastForward.lowRes(act));
+            ffRes.setOnCheckedChangeListener((b, on) -> FastForward.lowRes(act, on));
+            box.addView(ffRes);
+            android.widget.CheckBox ffCap = new android.widget.CheckBox(act);
+            ffCap.setText("30 fps while fast");
+            ffCap.setChecked(FastForward.cap30(act));
+            ffCap.setOnCheckedChangeListener((b, on) -> FastForward.cap30(act, on));
+            box.addView(ffCap);
+            android.widget.CheckBox ffHh = new android.widget.CheckBox(act);
+            ffHh.setText("Handheld mode while fast (some games pause)");
+            ffHh.setChecked(FastForward.handheld(act));
+            ffHh.setOnCheckedChangeListener((b, on) -> FastForward.handheld(act, on));
+            box.addView(ffHh);
+            note("The speed is the most it runs at; the badge shows the speed the game keeps up with. Its sound is muted and the screen shows about 30 of its frames a second. The switches apply the next time fast forward turns on.");
         }
         // SWITCHU end
         fpsNow = note("");

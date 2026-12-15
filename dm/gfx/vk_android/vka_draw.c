@@ -450,6 +450,7 @@ void vka_rp_end(void) {
     vka_barrier_stages(g_cb, src, acc, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     // PEANUTS end
     vka_xp_ts(g_cb, 1);
+    vka_lead_mark();     // SWITCHU: DM_VK_SYNC_LEAD
     bcrt_flush();        // block-compressed targets drawn through shadows: their blocks back (bcrt_attach)
     // PEANUTS begin: queue BC alias sync for colour targets using the pass's exact dirty write box (or full if cleared/unbounded)
     for (int i = 0; i < R.nci; i++) {
@@ -1512,12 +1513,16 @@ static int tex_peek_any(void) {
 }
 static int g_class_nlog;
 static void class_note(const vka_shader *sh, int st, const vka_res *r, int tid, int storage) {
-    static uint64_t seen[4096];
+    static uint64_t seen[4096]; static unsigned nseen;
     if (g_class_nlog >= 64) return;   // PEANUTS(upstream-candidate)
     int want = r->dim & DMSH_VK_DIM_SINT ? 2 : r->dim & DMSH_VK_DIM_UINT ? 1 : 0;
     uint64_t h = (sh->key ^ (uint64_t)st << 56 ^ (uint64_t)r->binding << 40 ^ (uint64_t)want << 38) | 1;
     uint32_t s = (uint32_t)(h * 0x9e3779b97f4a7c15ull >> 52);
     for (uint32_t n = 0; n < 4096; n++, s = (s + 1) & 4095) { if (seen[s] == h) return; if (!seen[s]) break; }
+    // SWITCHU: the table is for a log line only, so it ends the search when it is three quarters full. It had no end: a game with more (shader, binding) pairs than slots filled it
+    // after some minutes of play, and from then on each texture of a new pair walked all 4,096 slots at every draw (Tears of the Kingdom at Lookout Landing after 11
+    // minutes over several areas: 60.5 -> 58.5-59.2 fps, 0.19 -> 0.42 us a draw on its images, the search's one load 9.7 % of the recording thread)
+    if (++nseen > 3072) { g_class_nlog = 64; VLOG("class: %u shader bindings looked at, no more are", nseen); return; }
     seen[s] = h;
     int have = vka_tex_id_class_rec(tid);
     if (have == want) return;
@@ -1723,6 +1728,7 @@ static VkBufferView tbuf_view(const vka_shader *sh, int tid, const vka_res *r, i
 static struct { uint8_t tx; uint32_t w, h; } g_rsx[VKA_NSTAGE];   // per stage, from rs_fetch_fix: its fetched 2D textures are scaled images, and their size when they have one size
 static int rs_support(const vka_dstate *d, int st, const vka_shader *sh, VkDescriptorBufferInfo *bi) {   // 1 = *bi is a support buffer with the scale in it
     float f = vka_rs_q / 4.0f, rs0 = st == 1 && R.on && R.rsc ? f : 1.0f, v = 0;
+    if (vka_rs_only() && vka_rs_own_grid(sh->key)) return 0;   // SWITCHU: the larger grid as it is
     if (g_rsx[st].tx) v = st == 1 && rs0 != 1.0f && g_rsx[st].w == R.full_w && g_rsx[st].h == R.full_h ? -f : f;
     if (rs0 == 1.0f && !v) return 0;
     int alpha = st == 1 && (sh->e->flags & DMSH_VK_F_ALPHA_TEST) && d->color.alpha_func && d->color.alpha_func != NVN_ALPHA_FUNC_ALWAYS; uint32_t ref = 0;
@@ -2112,6 +2118,7 @@ static void rs_fetch_fix(vka_shader *const sh[VKA_NSTAGE], const vka_dstate *d) 
     for (int st = 0; st < VKA_NSTAGE; st++) {
         const vka_shader *s = sh[st]; if (!s || !s->rs_fetch || (st == 1 && d->rast_discard)) continue;
         const vka_res *r = g_wk.r[st]; int n = g_wk.n[st], ns = 0, nu = 0, same = 1, mixed = 0; uint32_t w = 0, h = 0;
+        if (vka_rs_only()) continue;   // SWITCHU: DM_RES_SCALE_ONLY names sizes whose readers only ask for the size (a step of one texel): they get the image's own
         for (int pass = 0; pass < 2; pass++) {
             ns = nu = 0; same = 1; w = h = 0;
             for (int i = 0; i < n; i++) {
@@ -2252,6 +2259,14 @@ static int depth_writes_d(const vka_dstate *d) {
 static int depth_writes(const vka_dstate *d) {
     int hs = R.sf != VK_FORMAT_UNDEFINED;
     return depth_writes_d(d) || (!d->rast_discard && hs && d->ds.st && (d->st_wmask[0] || d->st_wmask[1]));
+}
+// SWITCHU: DM_VK_FB_SNAP: each such draw copies whole targets (three of 1600x896 in Tears of the Kingdom), so only large meshes take it, at most FSN_MAX a frame: a shrine's
+// entrance blends 157 carvings of 12 indices the same way, and copying for each took its GPU time from 10 to 63 ms. ask: is there room; else one is taken
+enum { FSN_MAX = 8 };
+static int fsn_room(int ask) {
+    static uint64_t fr; static int n; uint64_t f = vka_frame(); if (f != fr) { fr = f; n = 0; }
+    if (ask) { if (n >= FSN_MAX) VRED_ONCE("feedback copy: more than %d large meshes of one frame sample their own targets: the rest read the targets themselves", (int)FSN_MAX); return n < FSN_MAX; }
+    n++; return 1;
 }
 // Log once per fragment shader when a simultaneous depth read+write draw keeps the pass open instead of setting R.dread.
 static void dloop_keep_note(const vka_shader *fs) {
@@ -3266,6 +3281,22 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
         vka_nan_inputs(g_cb, ims, bs, ts, m, tstats);
     }
     if (!rp_begin(rt, has_rt, sc, has_sc, d, same_targets)) { g_skipped++; return; }   // PEANUTS(upstream-candidate): reuse the target comparison
+    // SWITCHU(upstream-candidate) begin: DM_VK_FB_SNAP: a mesh that samples the colour targets it writes reads them from a copy made before it (vka_tex.c vka_tex_fb_snap)
+    vka_tex_fb_snap_done();
+    { int fsn = VKA_ENV("DM_VK_FB_SNAP", 0);
+      if (fsn && sh[1] && !d->rast_discard && g_wk.n[1] > 0 && (fsn >= 2 || (depth_writes_d(d) && !ind && (di ? di->count : dw ? dw->count : 0) >= 256 && fsn_room(1)))) {
+          const vka_res *r = g_wk.r[1]; int ids[16], nid = 0;
+          for (int i = 0; i < g_wk.n[1] && nid < 16; i++) if (r[i].what == VKA_R_TEX && r[i].tid && vka_tex_id_in_pass_rec(r[i].tid, r[i].dim) == 1) ids[nid++] = r[i].tid;
+          if (nid) {
+              vka_img *fi[9]; uint32_t fl[9]; int fn = vka_tex_feedback_get(fi, fl); fsn_room(0);
+              vka_rp_end();
+              int made = vka_tex_fb_snap(g_cb, fi, fl, fn, ids, nid);
+              if (!rp_begin(rt, has_rt, sc, has_sc, d, 0)) { vka_tex_fb_snap_done(); g_skipped++; return; }
+              static uint64_t seen[16]; static int ns; int q = 0; while (q < ns && seen[q] != sh[1]->key) q++;
+              if (q == ns && ns < 16) { seen[ns++] = sh[1]->key; VLOG("feedback copy: fragment %016llx samples %d of its pass's colour attachments (%u x %u): read from %d copies made before the draw (%d shaders so far)", (unsigned long long)sh[1]->key, nid, R.area.extent.width, R.area.extent.height, made, ns); }
+          }
+      } }
+    // SWITCHU(upstream-candidate) end
     if ((R.df || R.sf) && !R.dread && depth_checked_pass != vka_n_rp && depth_sampled(sh, d)) {   // PEANUTS(upstream-candidate): a new pass needs its own scan
         vka_dread_act act = vka_dloop_action(1, depth_writes_d(d), V.fb_loop, VKA_ENV("DM_VK_DLOOP_KEEP", 0));   // PEANUTS: R.dloop / DM_VK_DLOOP_KEEP
         if (act == VKA_DREAD_KEEP) { if (V.fb_loop) R.dloop = 1; dloop_keep_note(sh[1]); }
@@ -3605,29 +3636,31 @@ static void draw_body(vka_dstate *d, const p_set_rt *rt, int has_rt, const p_sci
                          d->b.base_instance, di->instances, ok ? "" : " unreadable", f[0], f[1], f[2], f[3], f[4], f[5], f[6], f[7]);
                 }
             }
-            // SWITCHU (diagnostic): DM_VK_DRAW_DUMP=<vertex shader key, hex> (live, with DM_VK_RT_LOG): up to 8 indexed draws of that shader written whole to $DM_TEMP/drawdump-<n>.bin
+            // SWITCHU (diagnostic): DM_VK_DRAW_DUMP=<vertex shader key, hex> (live, with DM_VK_RT_LOG): up to 8 direct draws of that shader (indexed or not) written whole to $DM_TEMP/drawdump-<n>.bin
             // (chunks: 1 header text, 2 indices, 16+s stream s from its first named vertex, 64+u vertex uniform buffer u) to run its vertex shader on a PC
             { char kb[40]; static _Atomic int ndump;
-              if (di && !ind && vka_env_str("DM_VK_DRAW_DUMP", kb, sizeof kb) && sh[0] && strtoull(kb, NULL, 16) == sh[0]->key && atomic_load(&ndump) < 8) {
+              if ((di || dw) && !ind && vka_env_str("DM_VK_DRAW_DUMP", kb, sizeof kb) && sh[0] && strtoull(kb, NULL, 16) == sh[0]->key && (!strchr(kb, ',') || (sh[1] && strtoull(strchr(kb, ',') + 1, NULL, 16) == sh[1]->key)) && atomic_load(&ndump) < 8) {
                 int nd = atomic_fetch_add(&ndump, 1); const char *dir = getenv("DM_TEMP"); char path[512];
                 snprintf(path, sizeof path, "%s/drawdump-%d.bin", dir ? dir : ".", nd);
                 FILE *fo = fopen(path, "wb");
-                uint32_t *ix = read_indices(di->ibuf, di->itype, (uint32_t)di->count);
+                int dcnt = di ? di->count : dw->count, dbase = di ? di->base_vertex : 0, dinst = di ? di->instances : dw->instances;
+                uint32_t *ix = di ? read_indices(di->ibuf, di->itype, (uint32_t)di->count) : malloc((size_t)(dcnt > 0 ? dcnt : 1) * 4);
+                for (int v = 0; !di && ix && v < dcnt; v++) ix[v] = (uint32_t)(dw->first + v);
                 if (fo && ix) {
-                    uint32_t imn = UINT32_MAX, imx = 0; for (int v = 0; v < di->count; v++) { if (ix[v] < imn) imn = ix[v]; if (ix[v] > imx) imx = ix[v]; }
+                    uint32_t imn = UINT32_MAX, imx = 0; for (int v = 0; v < dcnt; v++) { if (ix[v] < imn) imn = ix[v]; if (ix[v] > imx) imx = ix[v]; }
                     char hd[4096]; int hn = snprintf(hd, sizeof hd, "key=%016llx fs=%016llx prim=%d itype=%d count=%d base_vertex=%d base_instance=%u instances=%d imin=%u imax=%u vp=%g,%g,%g,%g nattr=%u",
-                        (unsigned long long)sh[0]->key, (unsigned long long)(sh[1] ? sh[1]->key : 0), prim, di->itype, di->count, di->base_vertex, d->b.base_instance, di->instances, imn, imx,
+                        (unsigned long long)sh[0]->key, (unsigned long long)(sh[1] ? sh[1]->key : 0), prim, (di ? (int)di->itype : -1), dcnt, dbase, d->b.base_instance, dinst, imn, imx,
                         DY.vp.x, DY.vp.y, DY.vp.width, DY.vp.height, d->nattr);
                     for (uint32_t ai = 0; ai < d->nattr && ai < 16; ai++) hn += snprintf(hd + hn, sizeof hd - hn, " a%u=%#x,%u,%u", ai, (unsigned)d->attr[ai].fmt, (unsigned)d->attr[ai].offset, (unsigned)d->attr[ai].stream);
                     for (int st = 0; st < 16; st++) if (d->vbuf[st].address) hn += snprintf(hd + hn, sizeof hd - hn, " s%d=%#llx,%#llx,%u,%u", st, (unsigned long long)d->vbuf[st].address, (unsigned long long)d->vbuf[st].size, (unsigned)d->stream[st].stride, (unsigned)d->stream[st].divisor);
                     uint32_t tg, ln;
                     tg = 1; ln = (uint32_t)hn; fwrite(&tg, 4, 1, fo); fwrite(&ln, 4, 1, fo); fwrite(hd, 1, ln, fo);
-                    tg = 2; ln = (uint32_t)di->count * 4; fwrite(&tg, 4, 1, fo); fwrite(&ln, 4, 1, fo); fwrite(ix, 4, (size_t)di->count, fo);
+                    tg = 2; ln = (uint32_t)dcnt * 4; fwrite(&tg, 4, 1, fo); fwrite(&ln, 4, 1, fo); fwrite(ix, 4, (size_t)dcnt, fo);
                     for (int st = 0; st < 16; st++) {
                         uint32_t sd2 = d->stream[st].stride; if (!d->vbuf[st].address || !sd2) continue;
                         uint64_t v0, v1;
-                        if (d->stream[st].divisor) { v0 = 0; v1 = (uint64_t)d->b.base_instance + (uint64_t)(di->instances > 0 ? di->instances : 1); }
-                        else { v0 = (uint64_t)((int64_t)di->base_vertex + imn); v1 = (uint64_t)((int64_t)di->base_vertex + imx) + 1; }
+                        if (d->stream[st].divisor) { v0 = 0; v1 = (uint64_t)d->b.base_instance + (uint64_t)(dinst > 0 ? dinst : 1); }
+                        else { v0 = (uint64_t)((int64_t)dbase + imn); v1 = (uint64_t)((int64_t)dbase + imx) + 1; }
                         uint64_t nb2 = (v1 - v0) * sd2; if (nb2 > (16u << 20)) continue;
                         uint8_t *buf = malloc((size_t)nb2 + 8); if (!buf) continue;
                         memcpy(buf, &v0, 8); if (!cpu_read(d->vbuf[st].address + v0 * sd2, buf + 8, (size_t)nb2)) memset(buf + 8, 0xee, (size_t)nb2);

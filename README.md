@@ -38,8 +38,8 @@ These are SwitchUNative's two priorities, and every release is measured against 
 - **Upstream, always.** It follows [Peanuts Native](https://github.com/igawa6/peanuts-native) closely, so every game and fix there arrives here too.
 
 **Download:** the APK is on the [Releases](https://github.com/aidencantcode/SwitchUNative/releases) page. Since v0.1.0, SwitchUNative has its own
-version numbers, and each release names the Peanuts Native version it is built on. Next is **SwitchUNative 1.0.0, "Welcome U to SwitchUNative"**:
-its pre-releases are up now; the last full release is **v0.1.1 (Upstream Peanuts 0.1.10)**.
+version numbers, and each release names the Peanuts Native version it is built on. The newest is
+**v1.0.1 (Upstream Peanuts 0.1.10)**.
 What changed in each: [CHANGELOG.md](CHANGELOG.md). It installs beside Peanuts Native (`dev.nxnative.android.switchu`), with its own games folder and saves.
 
 ## Home and themes
@@ -97,7 +97,7 @@ What changed in each: [CHANGELOG.md](CHANGELOG.md). It installs beside Peanuts N
 </tr>
 </table>
 
-- **The game menu** (Back, or the show/hide button): frosted, smoked glass with the game blurred behind it, a gradient ring on the focus. Pause, the quick menu (cheats, mods), **fast forward** (2x to 8x), save backups and button mapping; on the side, performance, display and controls.
+- **The game menu** (Back, or the show/hide button): frosted, smoked glass with the game blurred behind it, a gradient ring on the focus. Pause, the quick menu (cheats, mods), **fast forward** (2x to 16x), save backups and button mapping; on the side, performance, display and controls.
 - **Performance overlay**: MangoHUD's layout in the Unispace font: GPU time and driver, CPU load and temperature, memory, battery, frame rate and frame time, and a frame-time graph. Pill, Table and Classic styles stay in its settings.
 - **On-screen controls**: a light touch of the accent on their rims and on a held button, opacity and size. **Edit the controls layout** moves and resizes a whole group or any single button, hides buttons, adds **combo buttons** that press several at once (L+R, A+B…), and keeps a layout for **this game only** or for every game.
 - **Preparing shaders**: the first start on a new graphics driver prepares the game's shaders. Glass cubes turn in a ring of lights that fills as they are done (Studio › Background › Preview the shader screen shows it any time).
