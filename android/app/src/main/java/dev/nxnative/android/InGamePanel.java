@@ -183,6 +183,7 @@ public final class InGamePanel {
         left.setOnClickListener(v -> openGame(a, false));
         root.addView(left, root.indexOfChild(panel), new FrameLayout.LayoutParams(Math.round(20 * dp), Math.round(140 * dp), android.view.Gravity.START | android.view.Gravity.TOP));
         GameMenu made = menu;
+        made.beside = () -> { SidePanel p = panel(a); return p != null && p.isOpen(); };   // SWITCHU: both menus work side by side
         root.addOnLayoutChangeListener((v, l, t, r, bo, ol, ot, or, ob) -> {
             left.setTranslationY((bo - t) * 0.3f - 70 * dp);
             if (r - l != or - ol) { made.width(menuWidth(a, r - l)); layoutMode = -1; }   // the screen's size changed: the menu's width, the layout's display

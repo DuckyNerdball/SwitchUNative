@@ -5,10 +5,19 @@ Since v0.1.0, SwitchUNative has its own version numbers, and each release names 
 with SwitchUNative's own changes, below. Earlier releases were named after the Peanuts Native version alone (0.1.10, builds 1 to 13).
 Everything Peanuts Native changed is in its own release notes.
 
-## Unreleased
+## v1.0.25
+
+A new game, and liquid glass in the game menus.
 
 ### New game
 - **My Little Puppy**: a new port (Unity 2022.3). Plays at 60 fps, and at **120 fps** with the 120 cap, on an Odin 3. Save states work in it.
+
+### Game menus
+- **Liquid glass**: the game menu and the quick menu are now clear glass over the running game, bent at their edges, with a light blur and a tint
+  that keeps the words readable over a bright scene. Before, the glass never received a picture of the game and drew over a dark fill. The frosted
+  look is still there: Quick menu, *Menu settings*, *Glass*: **Liquid glass** or **Tinted**. It changes at once.
+- **Both menus at once**: with the game menu and the quick menu open side by side, a touch on the quick menu now works straight away. Before, the
+  first touch only closed the game menu.
 
 ## v1.0.2
 

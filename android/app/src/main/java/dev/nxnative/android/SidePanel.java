@@ -64,7 +64,7 @@ final class SidePanel extends FrameLayout {
     }
 
     // The ids of the choices a rebuild gives the focus back to (restyle)
-    private static final int ID_SIZE = 5000, ID_TEXT = 5100, ID_FIT = 5200, ID_MAP = 5300, ID_ONE = 5400, ID_RES = 5500, ID_RES_PRESET = 5590, ID_CONSOLE = 5600 /* PEANUTS: the two buttons of Console mode */, ID_OPT_GROUP = 6000 /* PEANUTS: option groups, 16 ids each, 16 groups at most (6000-6255; 5700 is #715's ID_WORDS) */;
+    private static final int ID_SIZE = 5000, ID_TEXT = 5100, ID_FIT = 5200, ID_MAP = 5300, ID_ONE = 5400, ID_RES = 5500, ID_RES_PRESET = 5590, ID_CONSOLE = 5600 /* PEANUTS: the two buttons of Console mode */, ID_GLASS = 5800 /* SWITCHU: Glass, liquid or tinted */, ID_OPT_GROUP = 6000 /* PEANUTS: option groups, 16 ids each, 16 groups at most (6000-6255; 5700 is #715's ID_WORDS) */;
 
     SidePanel(Activity a, Rows rows) {
         super(a);
@@ -871,6 +871,15 @@ final class SidePanel extends FrameLayout {
             });
             box.addView(g);
         }
+        // SWITCHU: the menus' glass, liquid (the default) or tinted as before; changes the open menus at once
+        TextView gl = new TextView(act); gl.setText("Glass"); box.addView(gl);
+        RadioGroup gg = new RadioGroup(act);
+        gg.setOrientation(RadioGroup.HORIZONTAL);
+        String[] gn = {"Liquid glass", "Tinted"};
+        for (int i = 0; i < 2; i++) { RadioButton b = new RadioButton(act); b.setId(ID_GLASS + i); b.setText(gn[i]); gg.addView(b); }
+        gg.check(ID_GLASS + (dev.switchu.GameGlass.liquid(act) ? 0 : 1));
+        gg.setOnCheckedChangeListener((gr, id) -> dev.switchu.GameGlass.liquid(act, id == ID_GLASS));
+        box.addView(gg);
     }
 
     /**
