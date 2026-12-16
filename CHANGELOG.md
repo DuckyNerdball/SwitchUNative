@@ -5,6 +5,11 @@ Since v0.1.0, SwitchUNative has its own version numbers, and each release names 
 with SwitchUNative's own changes, below. Earlier releases were named after the Peanuts Native version alone (0.1.10, builds 1 to 13).
 Everything Peanuts Native changed is in its own release notes.
 
+## Unreleased
+
+### New game
+- **My Little Puppy**: a new port (Unity 2022.3). Plays at 60 fps, and at **120 fps** with the 120 cap, on an Odin 3. Save states work in it.
+
 ## v1.0.2
 
 Save states for every game, and more fixes for Tears of the Kingdom.
