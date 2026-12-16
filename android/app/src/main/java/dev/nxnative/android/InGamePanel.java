@@ -113,6 +113,8 @@ public final class InGamePanel {
         ff[0].value(ffValue(a), false);
         FastForward.onChange(() -> ff[0].value(ffValue(a), false));
         rows.add(ff[0]);
+        // SWITCHU: save states (SaveStates), a sheet of their own over the game
+        rows.add(new GameMenu.Item("save-state", "Save states", true, () -> { if (anyOpen(a)) toggle(a, false); SaveStates.open(a, dev.switchu.GameGlass.game()); }));
         backupRow = new GameMenu.Item("save-up", "Back up the save", false, () -> backup(a));
         rows.add(backupRow);
         rows.add(new GameMenu.Item("buttons", "Button mapping", true, () -> PadMapUi.forGame(a, game(a), () -> {})));   // applies at the next start, as its page says

@@ -2,6 +2,7 @@
 // Host: real audio output = CoreAudio AudioUnit (Mac DefaultOutput / iOS RemoteIO); silent sink = consumes buffers in real time (no sound, pacing matches the real device).
 //       iOS defaults to real audio output (the product must have sound), tests that want silence set DM_AUDIO=0 explicitly; Mac defaults to the silent sink (replay / gate checks are silent), DM_AUDIO=1 for real audio output.
 // The contents of AudioOut / AudioOutBuffer / AudioOutParameter are read and written only through the interfaces below; the host defines its own internal layout and only writes the front part of the structs (AudioOut: the SDK's own fields, au_info).
+#include "hle_savestate.h"   // SWITCHU: dm_ss_bind
 #include "hle.h"
 #if PLAT_APPLE
 #include <AudioToolbox/AudioToolbox.h>
@@ -50,6 +51,7 @@ typedef struct {
     int held;                          // SWITCHU: BK_NULL with the device's stream still running, silent (au_hold); under g_aos_lock
     int nlost; uint64_t went;          // SWITCHU: streams lost within 10 s of their start, in a row, and when the last one started
     int host_out;                      // PEANUTS: the in-process audio renderer's output (dm_pcmout_open): no feeder ring by default (aa_open)
+    void *g; int stream;               // SWITCHU: the game's object; it is an OutputStream's, whose blocks are the host's (states: dm_ss_aouts_*)
 } aout;
 
 // Registry of open outputs: suspended / resumed all at once by the front-end lifecycle (going to background).
@@ -79,12 +81,22 @@ static void notify_release(aout *a) {
 }
 
 void dm_host_helper_qos(plat_qos_t q);   // hle_thread.c: under DM_QOS_MAP a helper thread sets its own class instead of inheriting its creator's
+// SWITCHU: a state is saved or loaded (hle_savestate.c): the game's outputs play silence, take nothing from their queues and signal nothing. g_ss_in: who is still at it
+static _Atomic int g_ss_hold, g_ss_in;
+void dm_ss_aouts_hold(int on) {
+    atomic_store(&g_ss_hold, on); if (!on) return;
+    for (int i = 0; i < 400 && atomic_load(&g_ss_in); i++) usleep(250);
+}
+static int ss_enter(void) { atomic_fetch_add(&g_ss_in, 1); if (!atomic_load(&g_ss_hold)) return 1; atomic_fetch_sub(&g_ss_in, 1); return 0; }
+static void ss_leave(void) { atomic_fetch_sub(&g_ss_in, 1); }
 static void *event_notify(void *p) {
     aout *a = p; dm_host_helper_qos(PLAT_QOS_USER_INTERACTIVE);   // the game's audio thread waits on the release event it signals
     for (;;) {
         plat_sem_wait_ns(a->notify_sem, -1);
+        while (!ss_enter()) { if (!atomic_load_explicit(&a->notify_run, memory_order_acquire)) return NULL; usleep(1000); }   // SWITCHU
         if (atomic_exchange_explicit(&a->notify_pending, 0, memory_order_acq_rel) && a->event)
             hle_signal_system_event(a->event);
+        ss_leave();
         // Acquire a producer that saw the old armed=1, so the pending recheck
         // cannot miss its release. Otherwise the producer or our re-arm posts.
         // A release-only store permits pending=1/armed=0 with both sides asleep.
@@ -98,7 +110,13 @@ static void *event_notify(void *p) {
 }
 
 // Take n bytes from the pending queue and hand them to the output side; once a whole block has played, move it to released and notify the ordinary thread.
-static uint64_t pull_x(aout *a, uint8_t *dst, uint64_t n, int pad) {   // PEANUTS: pad 0 (the feeder thread, aa_feeder) takes what is queued, counts and pads nothing, and returns the bytes it took; pad 1 is the callback's
+static uint64_t pull_y(aout *a, uint8_t *dst, uint64_t n, int pad);
+static uint64_t pull_x(aout *a, uint8_t *dst, uint64_t n, int pad) {   // SWITCHU
+    if (a->host_out) return pull_y(a, dst, n, pad);
+    if (!ss_enter()) { if (!pad) return 0; memset(dst, 0, n); return n; }
+    uint64_t r = pull_y(a, dst, n, pad); ss_leave(); return r;
+}
+static uint64_t pull_y(aout *a, uint8_t *dst, uint64_t n, int pad) {   // PEANUTS: pad 0 (the feeder thread, aa_feeder) takes what is queued, counts and pads nothing, and returns the bytes it took; pad 1 is the callback's
     int released = 0;
     int16_t *s16 = (int16_t *)dst; const uint64_t n0 = n;
     uint32_t qh = atomic_load_explicit(&a->q_head, memory_order_relaxed);
@@ -583,6 +601,7 @@ static void *au_watchdog(void *p) {
     return NULL;
 }
 static void au_watchdog_start(void) { pthread_t t; if (!pthread_create(&t, NULL, au_watchdog, NULL)) pthread_detach(t); }
+static void au_watch(void) { static pthread_once_t wd = PTHREAD_ONCE_INIT; pthread_once(&wd, au_watchdog_start); }
 
 // AudioOutParameter = { int32 sampleRate; uint16 channelCount; uint16 _r; ... }, 0 = system default (48 kHz / 2 channels)
 HLE_FORCE("_ZN2nn5audio27InitializeAudioOutParameterEPNS0_17AudioOutParameterE", "audio output parameter defaults", void, h_au_InitParam, uint8_t *p) { memset(p, 0, 8); }
@@ -595,37 +614,53 @@ HLE_FORCE("_ZN2nn5audio13ListAudioOutsEPNS0_12AudioOutInfoEi", "audio output dev
 // its GetAudioOutSampleRate / ChannelCount / SampleFormat are single loads from there); CloseAudioOut sets the state to stopped and leaves the rest. Code outside the SDK reads these fields too:
 // middleware that checks the first word before it stops and closes its output skipped the close while the host left it zero, freed the PCM buffers and the host's consumer read freed memory (Luigi's Mansion 3, PR #109)
 static void au_info(void *g, int ch, int state) { uint32_t *f = g; f[0] = RATE; f[1] = (uint32_t)ch; f[2] = FMT_PCM16; f[3] = (uint32_t)state; }
-static Result au_open_at(void *g, void *ev, const char *name, const uint8_t *param, void *lr) {
-    static _Atomic int nopen;
-    int ch = *(const uint16_t *)(param + 4); int rate = *(const int32_t *)param;
-    if (!ch) ch = 2;
-    if (rate && rate != RATE) die("AudioOut sample rate %d not supported (48 kHz only)", rate);
-    aout *a = calloc(1, sizeof *a);
+static _Atomic int nopen;
+static aout *au_blank(void *ev, int ch, int id) {   // SWITCHU: apart from au_open_at
+    aout *a = calloc(1, sizeof *a); if (!a) die("AudioOut calloc");
     pthread_mutex_init(&a->m, NULL); a->event = ev; a->ch = ch;
-    a->host_out = !lr && name && !strcmp(name, "AudioRenderer");   // PEANUTS: (aa_open's feeder ring default)
     atomic_init(&a->state, STATE_STOPPED); atomic_init(&a->vol, 0x3f800000u);
     atomic_init(&a->q_head, 0); atomic_init(&a->q_tail, 0);
     atomic_init(&a->rel_head, 0); atomic_init(&a->rel_tail, 0);
     atomic_init(&a->null_run, 0); atomic_init(&a->notify_run, 1);
     atomic_init(&a->notify_pending, 0); atomic_init(&a->notify_armed, 0);
     atomic_init(&a->st_pending, 0);
-    a->notify_sem = plat_sem_create(0); a->id = atomic_fetch_add(&nopen, 1);
+    a->notify_sem = plat_sem_create(0); a->id = id;
     pthread_create(&a->notify_th, NULL, event_notify, a);
+    return a;
+}
+static Result au_open_at(void *g, void *ev, const char *name, const uint8_t *param, void *lr) {
+    int ch = *(const uint16_t *)(param + 4); int rate = *(const int32_t *)param;
+    if (!ch) ch = 2;
+    if (rate && rate != RATE) die("AudioOut sample rate %d not supported (48 kHz only)", rate);
+    aout *a = au_blank(ev, ch, atomic_fetch_add(&nopen, 1));
+    a->host_out = !lr && name && !strcmp(name, "AudioRenderer");   // PEANUTS: (aa_open's feeder ring default)
     if (ev) hle_bind_system_event(ev, 1);   // Buffer release event: bind a kernel event on the guest thread (auto-clear), afterwards signaled by the audio thread
     char sb[64]; int use_au = real_audio();
     LOG("audio #%d OpenAudioOut %s channels %d %s%s (call site %s)", a->id, name ? name : "(default)", ch, use_au ? "real output" : "silent sink", ev ? "" : ", no release event (the game polls)", site(lr, sb, sizeof sb));
     // The helper finishes (and is joined) before lifecycle/watchdog readers can find this output.
     // Keep construction outside g_aos_lock: joining the helper can yield the guest core.
     if (use_au) au_open(a);
-    objmap_put(g, a);
+    objmap_put(g, a); if (name && !strcmp(name, "OutputStream")) a->stream = 1;   // SWITCHU (os_open binds it)
+    a->g = g;   // SWITCHU
     pthread_mutex_lock(&g_aos_lock);
     int slot = -1; for (int i = 0; i < AOMAX; i++) if (!g_aos[i]) { slot = i; break; }
     if (slot < 0) die("more than %d AudioOuts open at once", AOMAX);
     g_aos[slot] = a;
     pthread_mutex_unlock(&g_aos_lock);
-    if (use_au) { static pthread_once_t wd = PTHREAD_ONCE_INIT; pthread_once(&wd, au_watchdog_start); }
+    if (use_au) au_watch();
     au_info(g, ch, STATE_STOPPED);
     return RES_OK;
+}
+static aout *au_new(void *g, void *ev, int ch) {   // SWITCHU: an output of a state, opened again
+    aout *a = au_blank(ev, ch, atomic_fetch_add(&nopen, 1)); a->g = g; int use_au = real_audio();
+    LOG("audio #%d opened again for a saved state: channels %d, %s", a->id, ch, use_au ? "real output" : "silent sink");
+    if (use_au && au_create(a)) a->au = NULL;
+    objmap_put(g, a); pthread_mutex_lock(&g_aos_lock);
+    int slot = -1; for (int i = 0; i < AOMAX; i++) if (!g_aos[i]) { slot = i; break; }
+    if (slot < 0) die("more than %d AudioOuts open at once", AOMAX);
+    g_aos[slot] = a; pthread_mutex_unlock(&g_aos_lock);
+    if (use_au) au_watch();
+    return a;
 }
 HLE_FORCE("_ZN2nn5audio12OpenAudioOutEPNS0_8AudioOutEPNS_2os11SystemEventEPKcRKNS0_17AudioOutParameterE", "connect to the audout service; host AudioUnit / silent sink",
           Result, h_au_Open, void *g, void *ev, const char *name, const uint8_t *param) { return au_open_at(g, ev, name, param, __builtin_return_address(0)); }
@@ -681,10 +716,14 @@ static void au_stop_at(void *g, void *lr) {   // lr NULL: the stop inside Close,
     pthread_mutex_unlock(&g_aos_lock);
 }
 HLE_FORCE_BIG("_ZN2nn5audio12StopAudioOutEPNS0_8AudioOutE", "stop playback", void, h_au_Stop, void *g) { au_stop_at(g, dm_bigstack_caller(__builtin_return_address(0))); }
+static void au_gone(aout *a, void *g);
 static void au_close(void *g, void *lr) {
     au_note(ao(g), "Close", lr);
     au_stop_at(g, NULL);
-    aout *a = objmap_del(g);
+    aout *a = objmap_del(g); dm_ss_bind(a, NULL);   // SWITCHU
+    au_gone(a, g);
+}
+static void au_gone(aout *a, void *g) {   // g NULL: the game's object is not touched (a state takes its place)
     atomic_store_explicit(&a->notify_run, 0, memory_order_release);
     plat_sem_signal(a->notify_sem);
     pthread_join(a->notify_th, NULL);
@@ -698,7 +737,50 @@ static void au_close(void *g, void *lr) {
     plat_sem_destroy(a->notify_sem);
     if (a->rel_sem) plat_sem_destroy(a->rel_sem);
     pthread_mutex_destroy(&a->m); int ch = a->ch; free(a);
-    au_info(g, ch, STATE_STOPPED);
+    if (g) au_info(g, ch, STATE_STOPPED);
+}
+// SWITCHU: the game's outputs in a state (hle_savestate.c): their settings and queues; the blocks and the objects themselves are in the game's memory. All under dm_ss_aouts_hold, the game standing
+typedef struct { void *g, *ev; int32_t ch, state; uint32_t vol, nq, nr; uint64_t pos; gbuf *q[QMAX], *rel[RELMAX]; } ss_aout;
+struct ss_aouts { int n; ss_aout o[AOMAX]; };
+struct ss_aouts *dm_ss_aouts_save(void) {
+    struct ss_aouts *s = calloc(1, sizeof *s); if (!s) return NULL;
+    pthread_mutex_lock(&g_aos_lock);
+    for (int i = 0; i < AOMAX; i++) {
+        aout *a = g_aos[i]; if (!a || a->host_out || a->stream) continue;
+        ss_aout *o = &s->o[s->n++]; *o = (ss_aout){.g = a->g, .ev = a->event, .ch = a->ch, .state = atomic_load(&a->state), .vol = atomic_load(&a->vol), .pos = a->pos};
+        for (uint32_t k = atomic_load(&a->q_head), e = atomic_load(&a->q_tail); k != e; k++) o->q[o->nq++] = a->q[k & (QMAX - 1)];
+        for (uint32_t k = atomic_load(&a->rel_head), e = atomic_load(&a->rel_tail); k != e; k++) o->rel[o->nr++] = a->rel[k & (RELMAX - 1)];
+    }
+    pthread_mutex_unlock(&g_aos_lock); return s;
+}
+void dm_ss_aouts_free(struct ss_aouts *s) { free(s); }
+void dm_ss_aouts_io(ss_ar *f, struct ss_aouts **s) {
+    ss_arr(f, s, sizeof **s); if (f->bad) return;
+    if ((*s)->n < 0 || (*s)->n > AOMAX) { f->bad = 1; (*s)->n = 0; return; }
+    for (int i = 0; i < (*s)->n; i++) if ((*s)->o[i].nq > QMAX || (*s)->o[i].nr > RELMAX) f->bad = 1;
+}
+static aout *au_new(void *g, void *ev, int ch);
+void dm_ss_aouts_load(const struct ss_aouts *s) {
+    int kept = 0, made = 0, gone = 0; aout *had[AOMAX]; int nh = 0;
+    pthread_mutex_lock(&g_aos_lock); for (int i = 0; i < AOMAX; i++) if (g_aos[i] && !g_aos[i]->host_out && !g_aos[i]->stream) had[nh++] = g_aos[i]; pthread_mutex_unlock(&g_aos_lock);
+    for (int i = 0; i < nh; i++) {   // the outputs the state does not have
+        int f = 0; for (int k = 0; k < s->n; k++) f |= s->o[k].g == had[i]->g && s->o[k].ch == had[i]->ch; if (f) continue;
+        pthread_mutex_lock(&g_aos_lock); atomic_store(&had[i]->state, STATE_STOPPED); backend_stop(had[i]); pthread_mutex_unlock(&g_aos_lock);
+        objmap_del(had[i]->g); au_gone(had[i], NULL); gone++;
+    }
+    for (int k = 0; k < s->n; k++) {
+        const ss_aout *o = &s->o[k]; aout *a = NULL;
+        pthread_mutex_lock(&g_aos_lock); for (int i = 0; i < AOMAX; i++) if (g_aos[i] && !g_aos[i]->host_out && !g_aos[i]->stream && g_aos[i]->g == o->g) a = g_aos[i]; pthread_mutex_unlock(&g_aos_lock);
+        if (a) kept++; else { a = au_new(o->g, o->ev, o->ch); made++; }
+        pthread_mutex_lock(&g_aos_lock);
+        int was = atomic_load(&a->state); if (was == STATE_STARTED && o->state != STATE_STARTED) { atomic_store(&a->state, o->state); backend_stop(a); }
+        pthread_mutex_lock(&a->m); a->event = o->ev; a->pos = o->pos; atomic_store(&a->vol, o->vol); memcpy(a->q, o->q, sizeof a->q); memcpy(a->rel, o->rel, sizeof a->rel);
+        atomic_store(&a->q_head, 0); atomic_store(&a->q_tail, o->nq); atomic_store(&a->rel_head, 0); atomic_store(&a->rel_tail, o->nr); pthread_mutex_unlock(&a->m);
+        if (was != STATE_STARTED && o->state == STATE_STARTED) { atomic_store(&a->state, STATE_STARTED); if (a->au && !g_suspended) { a->stalled = 0; au_go(a, now_ns()); } else null_start(a); }
+        pthread_mutex_unlock(&g_aos_lock);
+        if (o->nr && a->event) notify_release(a);   // a signal that was still on its way is not in the state; one too many does no harm
+    }
+    if (nh || s->n) LOG("save state: sound outputs: %d as they were, %d opened again, %d closed", kept, made, gone);
 }
 HLE_FORCE_BIG("_ZN2nn5audio13CloseAudioOutEPNS0_8AudioOutE", "close the audio output", void, h_au_Close, void *g) { au_close(g, dm_bigstack_caller(__builtin_return_address(0))); }
 HLE_FORCE("_ZN2nn5audio16GetAudioOutStateEPKNS0_8AudioOutE", "playback state", int, h_au_State, const void *g) { return atomic_load_explicit(&ao(g)->state, memory_order_acquire); }
@@ -785,7 +867,7 @@ HLE_FORCE("_ZN2nn5audio22GetAudioInSampleFormatEPKNS0_7AudioInE", "recording sam
 
 // ---------- SDK 21's OutputStream (Xenoblade Chronicles 2's Switch 2 Edition, SDK 21.4.4) ----------
 enum { OS_NONE = 0, OS_STOPPED = 1, OS_STARTED = 2, OS_FLOAT = 5, OS_PCM16 = 2 };
-typedef struct { uint8_t key[64]; pthread_mutex_t m; int ch, fmt, cap, queued, nblk, state; } ostream;   // key: the AudioOut's object (au_info writes its first 16 bytes)
+typedef struct { uint8_t key[64]; pthread_mutex_t m; int ch, fmt, cap, queued, nblk, state; const void *g; } ostream;   // key: the AudioOut's object (au_info writes its first 16 bytes)
 typedef struct { gbuf b; int frames; int16_t pcm[]; } oblock;
 static ostream *os_of(const void *g) { ostream *o = objmap_get(g); if (!o) die("OutputStream %p was not opened by the host", g); return o; }
 static void os_reclaim(ostream *o) {   // under o->m: the blocks the output played
@@ -801,6 +883,7 @@ HLE_FORCE("_ZN2nn5audio32GetVirtualOutputDevicePropertiesEPNS0_23VirtualDevicePr
     memcpy(props, dev, 0x100);
     return RES_OK;
 }
+static void os_drop(void *stream);   // SWITCHU
 static Result os_open(void *g, void *ev, const int32_t *fmt, int frames, void *lr) {
     int f = fmt[0], ch = fmt[1], rate = fmt[2];
     if (f != OS_FLOAT && f != OS_PCM16) { LOG("[RED] OutputStream sample format %d: not supported, the open fails", f); return RES_FAIL; }
@@ -811,7 +894,7 @@ static Result os_open(void *g, void *ev, const int32_t *fmt, int frames, void *l
     uint8_t param[8] = {0}; *(int32_t *)param = RATE; *(uint16_t *)(param + 4) = (uint16_t)ch;
     Result r = au_open_at(o->key, ev, "OutputStream", param, lr);
     if (r) { free(o); return r; }
-    objmap_put(g, o);
+    objmap_put(g, o); o->g = g; dm_ss_bind_drop(o, "a sound output", os_drop);   // SWITCHU
     return RES_OK;
 }
 HLE_FORCE("_ZN2nn5audio16OpenOutputStreamEPNS0_16OutputStreamTypeEPNS_2os11SystemEventEPvmRKNS0_15AudioDeviceNameERKNS0_12StreamFormatEiiNS_4util10BitFlagSetILi32ENS0_16OutputStreamFlagEEE",
@@ -855,7 +938,11 @@ HLE_FORCE_BIG("_ZN2nn5audio17CloseOutputStreamEPNS0_16OutputStreamTypeE", "close
     au_stop_at(o->key, NULL);
     pthread_mutex_lock(&o->m); os_reclaim(o); pthread_mutex_unlock(&o->m);
     au_close(o->key, dm_bigstack_caller(__builtin_return_address(0)));
-    objmap_del(g); pthread_mutex_destroy(&o->m); free(o);
+    objmap_del(g); dm_ss_bind(o, NULL); /* SWITCHU */ pthread_mutex_destroy(&o->m); free(o);
+}
+static void os_drop(void *stream) {   // SWITCHU: for a saved state's load: closed, with the blocks it had
+    ostream *o = stream; au_stop_at(o->key, NULL); os_reclaim(o); pthread_mutex_lock(&g_aos_lock); au_release_pending(ao(o->key)); pthread_mutex_unlock(&g_aos_lock); os_reclaim(o);
+    au_close(o->key, NULL); objmap_del(o->g); pthread_mutex_destroy(&o->m); free(o);
 }
 HLE_FORCE("_ZN2nn5audio20GetOutputStreamStateEPKNS0_16OutputStreamTypeE", "stream state: 0 not open, 1 stopped, 2 started", int, h_os_State, const void *g) {
     ostream *o = objmap_get(g); return o ? o->state : OS_NONE;

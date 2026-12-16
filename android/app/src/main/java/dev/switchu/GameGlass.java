@@ -51,6 +51,9 @@ public final class GameGlass {
         }
     }
 
+    /** The game's surface, for a picture of it (SaveStates); null: none */
+    public static SurfaceView game() { return surface.get(); }
+
     /** GameActivity, once its views are in: the game's surface, and the view the glass samples (under everything, never drawn by its parent) */
     public static void attach(Activity a, SurfaceView sv, ViewGroup root) {
         surface = new WeakReference<>(sv);

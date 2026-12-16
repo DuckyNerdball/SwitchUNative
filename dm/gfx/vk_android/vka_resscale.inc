@@ -38,6 +38,8 @@ static vkrs_deny g_rs_deny;   // (under g_tmu)
 static uint32_t g_rs_only[8][2]; static int g_rs_nonly;   // SWITCHU: DM_RES_SCALE_ONLY: the sizes that are scaled (none: all)
 static uint64_t g_rs_grid[4]; static int g_rs_ngrid;   // SWITCHU: and the shaders that see the larger grid as it is ("@<hex key>" after the sizes)
 int vka_rs_own_grid(uint64_t key) { for (int i = 0; i < g_rs_ngrid; i++) if (g_rs_grid[i] == key) return 1; return 0; }
+static uint64_t g_rs_evn[2]; static int g_rs_nevn;   // SWITCHU: and the depth downsamples made even ("+<hex key>")
+int vka_rs_even(uint64_t key) { for (int i = 0; i < g_rs_nevn; i++) if (g_rs_evn[i] == key) return 1; return 0; }
 static int rs_only_out(uint32_t w, uint32_t h) { for (int i = 0; i < g_rs_nonly; i++) if (g_rs_only[i][0] == w && g_rs_only[i][1] == h) return 0; return g_rs_nonly > 0; }
 static const char *const g_rs_why[RS_WHY_N] = {"its pass has a target that cannot be scaled", "a buffer is copied into it", "it is copied into a buffer", "a shader writes it as an image",
                                                "a copy with an unscaled image that a blit cannot convert", "a multisample resolve into it", "a shader fetches from it by pixel beside unscaled textures",
@@ -60,16 +62,18 @@ void vka_rs_init(void) {
     const char *e = getenv("DM_RES_SCALE"); uint32_t q = vkrs_parse(e);
     if (e && *e && q == VKRS_ONE && strtod(e, NULL) != 1.0) VRED("res scale: DM_RES_SCALE=%s is not one of 0.5, 0.75, 1, 1.25, 1.5, 2: off", e);
     // SWITCHU: DM_RES_SCALE_ONLY=<factor>:<w>x<h>[,<w>x<h>...] (a profile's option): targets of those sizes alone are scaled, for a game whose ambient occlusion or
-    // reflections are drawn small and stretched. Not beside a scale of everything; it stands in for fast forward's own. Then "@<pixel shader key>" (up to 4): a shader that
-    // must see the larger grid as it is, when it lays a dither by the pixel's place that a blur takes out again (its steps are the texture's own texels); the others go on
-    // seeing the game's pixels (one that finds a tile of lights by the pixel's place needs them)
+    // reflections are drawn small and stretched. Not beside a scale of everything; it stands in for fast forward's own. Then "@<shader key>" (up to 4): a shader that
+    // must see the larger grid as it is: a pixel shader that lays a dither by the pixel's place that a blur takes out again, a vertex shader that works out the step to the next
+    // texel from a texture's size; the others go on seeing the game's pixels (one that finds a tile of lights by the pixel's place needs them). "+<pixel shader key>" (up to 2):
+    // a depth downsample whose source is no whole multiple of the larger target, made even (vka_spv_gather_even)
     const char *oe = getenv("DM_RES_SCALE_ONLY"); char *c = NULL; double of = q == VKRS_ONE && oe ? strtod(oe, &c) : 0;
     if (of && c && *c == ':') {
         char fb[16]; snprintf(fb, sizeof fb, "%g", of); uint32_t oq = vkrs_parse(fb);
         while (*c && g_rs_nonly < 8) { unsigned w = 0, h = 0; if (sscanf(c + 1, "%ux%u", &w, &h) != 2) break; g_rs_only[g_rs_nonly][0] = w; g_rs_only[g_rs_nonly++][1] = h; c = strchr(c + 1, ','); if (!c) break; }
         for (const char *g = strchr(oe, '@'); g && g_rs_ngrid < 4; g = strchr(g + 1, '@')) g_rs_grid[g_rs_ngrid++] = strtoull(g + 1, NULL, 16);
+        for (const char *g = strchr(oe, '+'); g && g_rs_nevn < 2; g = strchr(g + 1, '+')) g_rs_evn[g_rs_nevn++] = strtoull(g + 1, NULL, 16);
         if (oq != VKRS_ONE && g_rs_nonly) { vka_rs_q = oq; vka_rs_act = 1; VLOG("res scale: x%.2f for render targets of %d sizes only (DM_RES_SCALE_ONLY=%s)", oq / 4.0, g_rs_nonly, oe); return; }
-        g_rs_nonly = 0; VRED("res scale: DM_RES_SCALE_ONLY=%s is not <0.5 | 0.75 | 1.25 | 1.5 | 2>:<w>x<h>[,...][@<shader>...]: off", oe);
+        g_rs_nonly = g_rs_nevn = 0; VRED("res scale: DM_RES_SCALE_ONLY=%s is not <0.5 | 0.75 | 1.25 | 1.5 | 2>:<w>x<h>[,...][@<shader>...][+<shader>...]: off", oe);
     }
     if (q == VKRS_ONE) {   // SWITCHU: fast forward's own scale, off until it asks
         const char *fe = getenv("DM_FF_RES"); uint32_t fq = vkrs_parse(fe);

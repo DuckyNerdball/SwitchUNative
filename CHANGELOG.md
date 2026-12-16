@@ -5,6 +5,30 @@ Since v0.1.0, SwitchUNative has its own version numbers, and each release names 
 with SwitchUNative's own changes, below. Earlier releases were named after the Peanuts Native version alone (0.1.10, builds 1 to 13).
 Everything Peanuts Native changed is in its own release notes.
 
+## v1.0.2
+
+Save states for every game, and more fixes for Tears of the Kingdom.
+
+### Save states
+- **Save the game at any moment and go back to it**, as in an emulator: Back, then *Save states*. Four places for each game, each with its picture and time, and a bar while it
+  saves or loads. Saving takes one to three seconds. A state also loads after the app was closed or the device restarted: start the game, wait for its first screen, then load.
+- Tested in Tears of the Kingdom, Dying Light, Kingdom Come: Deliverance, Sniper Elite 4, Sifu, Another Crab's Treasure, DREDGE, Undertale and DELTARUNE. Other games should work too;
+  where one cannot be saved, the menu says why.
+- A state belongs to the version of the app, the game and its mods it was made with: **after an app update old states no longer load.** Keep using the game's own saves for real progress.
+- A state made while a movie plays loads only until the app is closed.
+
+### The Legend of Zelda: Tears of the Kingdom
+- **Steady 60 fps** (on by default): up to 60 fps in busy places such as Lookout Landing, about 50 before. The white flashes an earlier test version had are gone.
+- **No more pattern in the shading of shrine walls**: *Sharper ambient occlusion* drew a fine weave on flat walls that crawled with the camera.
+- **Cheats for version 1.4.3**: the built-in ones were those of 1.0.0 and did nothing. 65 cheats for 1.4.3 are in now, with a new one for 999,999 rupees.
+
+### Every game
+- **Fewer stutters while moving**: memory for new textures is made ready in the background, and small memory pools are placed much faster. In Tears of the Kingdom the longest
+  frame of a test run went from 43 ms to under 30.
+
+### Sniper Elite 4
+- The magenta texture fix from v1.0.1 ran for every game. It is now this game's own option (*Magenta texture fix*, on by default), and other games no longer use it.
+
 ## v1.0.1
 
 The first full release since v0.1.1: everything in the 1.0.0 pre-releases below, and a round of fixes for Tears of the Kingdom.

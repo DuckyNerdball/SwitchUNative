@@ -436,6 +436,11 @@ static void prep_words(const dmsh_vk_entry *e, uint64_t key, uint32_t **w, size_
         uint32_t *precise = vka_spv_precise_depth(*w, *nb / sizeof **w, &count);
         if (precise) { free(*w); *w = precise; *nb = count * sizeof **w; }
     }
+    if (e->stage == DMSH_VK_STAGE_FS && vka_rs_even(key)) {   // SWITCHU: DM_RES_SCALE_ONLY "+<key>"
+        size_t on = 0; int sites = 0; char er[160]; uint32_t *o = vka_spv_gather_even(*w, *nb / 4, 0.1f, &on, &sites, er, sizeof er);
+        if (o) { free(*w); *w = o; *nb = on * 4; VLOG("pixel shader %016llx: %d gather%s made even for its scaled target (DM_RES_SCALE_ONLY)", (unsigned long long)key, sites, sites == 1 ? "" : "s"); }
+        else VRED("pixel shader %016llx: not made even for its scaled target: %s (DM_RES_SCALE_ONLY)", (unsigned long long)key, er[0] ? er : "no gather of a plain 2D texture");
+    }
     if (e->flags & DMSH_VK_F_SUBGROUP) single_lane(key, e->stage, w, nb);
     if (e->flags & DMSH_VK_F_SUBGROUP) quad_shfl(key, e->stage, w, nb);   // PEANUTS: quad shuffles keep their helper lanes
     gs_fill(key, e->stage, w, nb);

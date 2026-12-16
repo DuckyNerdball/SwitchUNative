@@ -448,7 +448,7 @@ uint32_t vka_bindless_tex_slots(void);        // PEANUTS: the pool's sampled-ima
 VkDescriptorSetLayout vka_bindless_layout(void);
 void vka_barrier_at(VkCommandBuffer cb, const char *file, int line);   // a full memory barrier (the replay orders every transfer op after the previous one)
 void vka_barrier_stages_at(VkCommandBuffer cb, VkPipelineStageFlags src, VkAccessFlags src_acc, VkPipelineStageFlags dst, VkAccessFlags dst_acc, const char *file, int line);   // PEANUTS: stage-scoped memory barrier
-void vka_lead_mark(void); void vka_lead_stats(uint64_t *early, uint64_t *full, int *tail, double *ms);   // SWITCHU: DM_VK_SYNC_LEAD (vka_exec.c)
+void vka_lead_mark(void); int vka_lead_snap(void); void vka_lead_sig(uint64_t sig); uint64_t vka_lead_moves(void); void vka_lead_stats(uint64_t *early, uint64_t *full, int *tail, double *ms);   // SWITCHU: DM_VK_SYNC_LEAD (vka_exec.c)
 void vka_xp_ts(VkCommandBuffer cb, int site);   // DM_VK_XP_TS experiment (vka_tex.c)
 #define vka_barrier(cb) vka_barrier_at(cb, __FILE_NAME__, __LINE__)   // the site names the step that ends there in DM_VK_GPUPROF's report (vka_gprof.c)
 #define vka_barrier_stages(cb, s, sa, d, da) vka_barrier_stages_at(cb, s, sa, d, da, __FILE_NAME__, __LINE__)   // PEANUTS
@@ -498,6 +498,7 @@ VkImageView vka_tex_id_view(int id, VkCommandBuffer cb, uint8_t dim, int storage
 // (storage: 0 sampled, else VKA_VIEW_* of vka_wbfollow.h: VKA_VIEW_STORAGE a storage view the GPU writes, with VKA_VIEW_RO one the shader only reads)
 void vka_tex_id_desc(int id, char *b, size_t n);   // texture ID id described for a [RED] line
 void vka_tex_id_peek(int id, char *b, size_t n);   // the same with its storage address and its image's (DM_VK_TEX_PEEK)
+int vka_rs_even(uint64_t key);   // SWITCHU: this pixel shader's depth downsample is to be made even (vka_spv_gather_even)
 int vka_rs_own_grid(uint64_t key);   // SWITCHU: this shader sees a scaled target's own pixels
 int vka_rs_only(void);   // SWITCHU: DM_RES_SCALE_ONLY: how many sizes it names (0: off)
 int vka_tex_feedback_get(vka_img **ims, uint32_t *levels);   // SWITCHU: the open pass's attachments (vka_tex_feedback), at most 9
